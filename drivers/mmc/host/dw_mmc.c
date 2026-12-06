@@ -562,6 +562,18 @@ static int dw_mci_idmac_init(struct dw_mci *host)
 	return 0;
 }
 
+/*
+ * On Exynos7870 the IDMAC of the SDIO host often leaves the OWN bit set
+ * after a transfer, so waiting for it to clear only burns CPU and ends
+ * in a timeout. SDIO hosts with DW_MMC_QUIRK_IDMAC_STALE_OWN reset the
+ * IDMAC before the descriptors are rewritten and do not wait for OWN.
+ */
+static bool dw_mci_idmac_unreliable_own(struct dw_mci *host)
+{
+	return (host->quirks & DW_MMC_QUIRK_IDMAC_STALE_OWN) &&
+	       (host->mmc->caps & MMC_CAP_SDIO_IRQ);
+}
+
 static inline int dw_mci_prepare_desc(struct dw_mci *host, struct mmc_data *data,
 				      unsigned int sg_len, bool is_64bit)
 {
@@ -569,6 +581,7 @@ static inline int dw_mci_prepare_desc(struct dw_mci *host, struct mmc_data *data
 	struct idmac_desc *desc_first, *desc_last, *desc;
 	struct idmac_desc_64addr *desc64_first, *desc64_last, *desc64;
 	u32 val, des0;
+	bool unreliable_own = dw_mci_idmac_unreliable_own(host);
 	int i, err;
 
 	if (is_64bit)
@@ -593,7 +606,9 @@ static inline int dw_mci_prepare_desc(struct dw_mci *host, struct mmc_data *data
 			 * isn't still owned by IDMAC as IDMAC's write
 			 * ops and CPU's read ops are asynchronous.
 			 */
-			if (is_64bit)
+			if (unreliable_own)
+				err = 0;
+			else if (is_64bit)
 				err = readl_poll_timeout_atomic(&desc64->des0, val,
 					IDMAC_OWN_CLR64(val), 10, 100 * USEC_PER_MSEC);
 			else
@@ -661,6 +676,11 @@ static int dw_mci_idmac_start_dma(struct dw_mci *host, unsigned int sg_len)
 {
 	u32 temp;
 	int ret;
+
+	if (dw_mci_idmac_unreliable_own(host)) {
+		dw_mci_ctrl_reset(host, SDMMC_CTRL_DMA_RESET);
+		dw_mci_idmac_reset(host);
+	}
 
 	ret = dw_mci_prepare_desc(host, host->data, sg_len, host->dma_64bit_address);
 	if (ret)
