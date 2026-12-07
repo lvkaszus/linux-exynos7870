@@ -1,0 +1,28 @@
+name: Cross-compile check
+
+on:
+  pull_request:
+    branches:
+      - 'a6lte/*-release'
+  push:
+    branches:
+      - 'a6lte/*-devel'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install cross-compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+
+      - name: Build exynos7870_defconfig
+        run: |
+          export ARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          make exynos7870_defconfig
+          make -j"$(nproc)"
